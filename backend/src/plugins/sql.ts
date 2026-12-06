@@ -1235,11 +1235,12 @@ export class sql {
   /**
    * A newly registered feature gets its first-start setting (and an audit row
    * by 系統初始設定), so every setting on the page has a recorded origin.
+   * Always 未上線: only a manager turns a feature on.
    */
   private ensureFeatureFlags(): void {
     for (const f of FEATURES) {
       if (this.featureFlag(f.key)) continue;
-      this.setFeatureFlag(f.key, f.initialLaunchAt != null, f.initialLaunchAt, SYSTEM_ACTOR);
+      this.setFeatureFlag(f.key, false, null, SYSTEM_ACTOR);
     }
   }
 

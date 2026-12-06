@@ -7,8 +7,9 @@
  *
  *  - ready=false（開發中）的功能永遠不會上線，管理頁也不能排定。
  *  - 設定存在 feature_flag 表（enabled＋start_at），每次修改寫一筆 feature_audit。
- *    新登記的功能第一次啟動時自動寫入初始設定（initialLaunchAt；null 表示
- *    未上線，要由主管排定或立即上線），紀錄的修改人為「系統初始設定」。
+ *    新登記的功能第一次啟動時自動寫入「未上線」初始設定，紀錄的修改人為
+ *    「系統初始設定」；要由主管排定或立即上線才會開。讀不到設定、沒有設定列、
+ *    設定列壞掉時一律當未上線。
  *  - 立即上線存「現在的台北時間」當上線時間；上線時間之前的日期不算已開。
  *  - 上線與否用台北時間 "YYYY-MM-DD HH:MM" 字串比對，時間一到下一次判斷
  *    就是上線，不需要另外的排程器。
@@ -24,8 +25,12 @@ export type FeatureDefinition = {
   description: string;
   /** 開發完成並已部署：true 才能排定上線。 */
   ready: boolean;
-  /** First-start launch time written to the database (null: not scheduled). */
-  initialLaunchAt: string | null;
+  /**
+   * First-start launch time written to the database. Always null: every
+   * feature starts 未上線 and a manager launches it by hand. (The type is
+   * `null` on purpose, so a date cannot be written here by accident.)
+   */
+  initialLaunchAt: null;
 };
 
 export const FEATURES: readonly FeatureDefinition[] = Object.freeze([
@@ -100,13 +105,18 @@ export function featureOverrides(env: NodeJS.ProcessEnv = process.env): Map<Feat
   return result;
 }
 
-/** The stored setting, or the first-start setting when nothing is stored yet. */
-export function settingOf(key: FeatureKey, row: FeatureFlagRow | undefined): FeatureSetting {
-  if (!row) {
-    const initial = featureDefinition(key).initialLaunchAt;
-    return { enabled: initial != null, startAt: initial };
-  }
-  return { enabled: row.enabled === 1, startAt: row.start_at };
+const OFF: FeatureSetting = Object.freeze({ enabled: false, startAt: null });
+
+/**
+ * The stored setting. Fail closed: no row, a malformed row or a launch time
+ * that is not a real "YYYY-MM-DD HH:MM" all read as 未上線. Nothing in the
+ * code ever stands in as a default launch date.
+ */
+export function settingOf(_key: FeatureKey, row: FeatureFlagRow | undefined): FeatureSetting {
+  if (!row || row.enabled !== 1) return { ...OFF };
+  if (row.start_at == null) return { enabled: true, startAt: null };
+  const startAt = normalizeMinute(row.start_at);
+  return startAt == null ? { ...OFF } : { enabled: true, startAt };
 }
 
 /** Is a setting in force at `minute` ("YYYY-MM-DD HH:MM", Taipei)? */
@@ -130,9 +140,19 @@ export function featureActiveAt(
 /** Anything that can read stored feature settings (the sql plugin). */
 export type FeatureStore = { featureFlag(key: string): FeatureFlagRow | undefined };
 
+/**
+ * Is `key` live? Anything that cannot be decided (the table or row cannot be
+ * read, the time is not a time) answers false: a closed feature never opens
+ * because something went wrong.
+ */
 export function isFeatureOn(store: FeatureStore, key: FeatureKey, now: Date | string = new Date()): boolean {
-  const minute = typeof now === 'string' ? now : taipeiMinute(now);
-  return featureActiveAt(key, store.featureFlag(key), minute);
+  try {
+    const minute = typeof now === 'string' ? now : taipeiMinute(now);
+    if (normalizeMinute(minute) == null) return false;
+    return featureActiveAt(key, store.featureFlag(key), minute);
+  } catch {
+    return false;
+  }
 }
 
 /**

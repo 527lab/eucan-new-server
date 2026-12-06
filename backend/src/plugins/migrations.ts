@@ -24,6 +24,9 @@ function hasColumn(db: Database.Database, table: string, column: string): boolea
   return columns.some((c) => c.name === column);
 }
 
+/** Features that must start 未上線 on every existing database (step 11). */
+const FEATURE_KEYS_DEFAULT_OFF = ["makeup", "missed_punch_notice"];
+
 const STEPS: Step[] = [
   {
     // Soft delete for single clock-in punches (issue #30).
@@ -241,6 +244,38 @@ const STEPS: Step[] = [
         );
         CREATE INDEX idx_announcement_publish ON announcement (publish_at);
       `);
+      return true;
+    },
+  },
+  {
+    // 11. 補打卡申請與未打卡通知信預設關閉（一次性）。
+    //     更新既有資料庫時，把 makeup 與 missed_punch_notice 兩個功能旗標中
+    //     已經是上線（舊的「2026-12-01 上線」系統初始設定，或已被開成立即／
+    //     排定上線）的，一律改回未上線並各寫一筆 feature_audit，之後由主管在
+    //     功能管理手動開啟。沒有 feature_flag 列的資料庫不用改：第一次啟動時
+    //     ensureFeatureFlags 本來就只寫未上線。
+    //     這是「資料」遷移，不是看 schema 就能判斷已做過，所以用 data_migration
+    //     表記錄已執行；記錄之後主管再開啟的功能不會被後續啟動關掉。
+    name: "feature flags default off (makeup, missed_punch_notice)",
+    run: (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS data_migration (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);`);
+      const stepName = "feature flags default off";
+      if (db.prepare(`SELECT 1 FROM data_migration WHERE name = ?;`).get(stepName) !== undefined) return false;
+      const actorId = "system";
+      const actorName = "系統更新（預設關閉，請主管手動開啟）";
+      for (const key of FEATURE_KEYS_DEFAULT_OFF) {
+        const live = db.prepare(`SELECT 1 FROM feature_flag WHERE key = ? AND enabled = 1;`).get(key) !== undefined;
+        if (!live) continue;
+        db.prepare(
+          `UPDATE feature_flag SET enabled = 0, start_at = NULL, updated_by = ?, updated_by_name = ?,
+             updated_at = strftime('%Y-%m-%d %H:%M:%S', 'now', '+8 hours') WHERE key = ?;`
+        ).run(actorId, actorName, key);
+        db.prepare(
+          `INSERT INTO feature_audit (key, enabled, start_at, actor_id, actor_name, acted_at)
+           VALUES (?, 0, NULL, ?, ?, strftime('%Y-%m-%d %H:%M:%S', 'now', '+8 hours'));`
+        ).run(key, actorId, actorName);
+      }
+      db.prepare(`INSERT INTO data_migration (name, applied_at) VALUES (?, strftime('%Y-%m-%d %H:%M:%S', 'now', '+8 hours'));`).run(stepName);
       return true;
     },
   },

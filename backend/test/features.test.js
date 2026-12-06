@@ -5,6 +5,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
+const path = require('node:path');
+const Database = require('better-sqlite3');
 const { startServer, inWorkdir, session } = require('../testlib/harness');
 
 const admin = session('admin1');
@@ -97,7 +99,7 @@ test('missed-punch timing: checked at 23:30 Taipei the same day; start-up catche
   });
 });
 
-test('missed-punch notice feature: first start schedules 2026-12-01; a stored setting or an override decides otherwise', async () => {
+test('missed-punch notice feature: first start is 未上線; a stored setting or an override decides otherwise', async () => {
   await inWorkdir(async ({ load }) => {
     const { sql } = load('plugins/sql.js');
     const job = load('plugins/missed_punch.js');
@@ -156,6 +158,164 @@ test('missed-punch notice feature: first start schedules 2026-12-01; a stored se
     } finally {
       if (saved === undefined) delete process.env.FEATURE_OVERRIDES; else process.env.FEATURE_OVERRIDES = saved;
       db.close();
+    }
+  });
+});
+
+// ---- 預設關閉（eucan#4） ------------------------------------------------------
+
+test('default off: no row, a broken row, or an unreadable store all read as 未上線', async () => {
+  await inWorkdir(async ({ load }) => {
+    const f = load('plugins/features.js');
+    const env = {};
+    const row = (enabled, start) => ({ key: 'makeup', enabled, start_at: start, updated_by: 'a', updated_by_name: 'A', updated_at: 'x' });
+    for (const key of ['makeup', 'missed_punch_notice']) {
+      assert.equal(f.featureDefinition(key).initialLaunchAt, null);
+      assert.deepEqual(f.settingOf(key, undefined), { enabled: false, startAt: null });
+      // No code-side date ever opens a feature, however late the clock is.
+      assert.equal(f.featureActiveAt(key, undefined, '2099-12-31 23:59', env), false);
+    }
+    // Broken rows fail closed: junk launch time, enabled other than 1.
+    for (const bad of [row(1, 'soon'), row(1, '2026-02-30 10:00'), row(1, ''), row(2, null), row(null, null), row('1', null), row(0, '2026-12-01 00:00')]) {
+      assert.equal(f.featureActiveAt('makeup', bad, '2099-01-01 00:00', env), false, JSON.stringify(bad));
+    }
+    // A well-formed row still works, and the T-form of a time is read as the same minute.
+    assert.equal(f.featureActiveAt('makeup', row(1, null), '2099-01-01 00:00', env), true);
+    assert.equal(f.featureActiveAt('makeup', row(1, '2026-12-01T00:00'), '2026-12-01 00:00', env), true);
+
+    // isFeatureOn: a store that throws, or a time that is not a time, is off.
+    const throwing = { featureFlag: () => { throw new Error('no such table: feature_flag'); } };
+    const alwaysOn = { featureFlag: () => row(1, null) };
+    const saved = process.env.FEATURE_OVERRIDES;
+    delete process.env.FEATURE_OVERRIDES;
+    try {
+      assert.equal(f.isFeatureOn(throwing, 'makeup'), false);
+      assert.equal(f.isFeatureOn(alwaysOn, 'makeup'), true);
+      assert.equal(f.isFeatureOn(alwaysOn, 'makeup', 'garbage'), false);
+      assert.equal(f.isFeatureOn(alwaysOn, 'makeup', new Date(NaN)), false);
+    } finally {
+      if (saved === undefined) delete process.env.FEATURE_OVERRIDES; else process.env.FEATURE_OVERRIDES = saved;
+    }
+  });
+});
+
+test('default off: the missed-punch check sends nothing (no SMTP, no outbox) while the feature is off or unreadable', async () => {
+  await inWorkdir(async ({ load }) => {
+    const { sql } = load('plugins/sql.js');
+    const job = load('plugins/missed_punch.js');
+    const db = new sql();
+    const saved = process.env.FEATURE_OVERRIDES;
+    delete process.env.FEATURE_OVERRIDES;
+    try {
+      let sent = 0;
+      const sender = async () => { sent += 1; return {}; };
+      const log = { logFormat: () => {} };
+      const run = (store) => job.runMissedPunchCheck(store, log, {
+        date: '2026-12-02', sender, isWorkingDay: async () => true,
+        config: { realSend: true, link: 'https://example.invalid', outboxDir: path.join(process.cwd(), 'outbox-should-stay-empty') },
+      });
+      const report = await run(db);
+      assert.equal(report.skipped, 'feature-off');
+      assert.deepEqual([report.notified, report.failed, report.noEmail, report.alreadyNotified], [[], [], [], []]);
+      // The table cannot be read: same answer, no exception.
+      const unreadable = Object.create(db);
+      unreadable.featureFlag = () => { throw new Error('database is locked'); };
+      assert.equal((await run(unreadable)).skipped, 'feature-off');
+      assert.equal(sent, 0);
+      assert.equal(require('node:fs').existsSync(path.join(process.cwd(), 'outbox-should-stay-empty')), false);
+    } finally {
+      if (saved === undefined) delete process.env.FEATURE_OVERRIDES; else process.env.FEATURE_OVERRIDES = saved;
+      db.close();
+    }
+  });
+});
+
+test('migration: makeup and missed_punch_notice are turned off once on an existing database, and a manager can turn them on again', async () => {
+  await inWorkdir(async ({ cwd, load }) => {
+    const file = path.join(cwd, 'databases', 'loginDatabase.db');
+    const MIGRATION = 'feature flags default off (makeup, missed_punch_notice)';
+    const { sql } = load('plugins/sql.js');
+    const { runMigrations } = load('plugins/migrations.js');
+    const f = load('plugins/features.js');
+    const saved = process.env.FEATURE_OVERRIDES;
+    delete process.env.FEATURE_OVERRIDES;
+    try {
+      // A brand-new database: both off, recorded by 系統初始設定, and the migration changed nothing.
+      new sql().close();
+      const peek = (q) => { const raw = new Database(file, { readonly: true }); try { return raw.prepare(q).all(); } finally { raw.close(); } };
+      assert.deepEqual(peek('SELECT key, enabled, start_at, updated_by_name FROM feature_flag ORDER BY key'), [
+        { key: 'makeup', enabled: 0, start_at: null, updated_by_name: '系統初始設定' },
+        { key: 'missed_punch_notice', enabled: 0, start_at: null, updated_by_name: '系統初始設定' },
+      ]);
+      assert.equal(peek('SELECT COUNT(*) AS n FROM feature_audit')[0].n, 2);
+
+      // Simulate a database updated from the old build: the 12/1 seed for notice, a manager's immediate launch
+      // for makeup, a feature of someone else's key left alone, and the one-time marker not yet written.
+      const raw = new Database(file);
+      try {
+        raw.exec(`
+          DELETE FROM data_migration;
+          UPDATE feature_flag SET enabled = 1, start_at = '2026-12-01 00:00', updated_by = 'system', updated_by_name = '系統初始設定' WHERE key = 'missed_punch_notice';
+          UPDATE feature_flag SET enabled = 1, start_at = '2026-12-05 10:00', updated_by = 'admin1', updated_by_name = 'Admin One' WHERE key = 'makeup';
+        `);
+      } finally {
+        raw.close();
+      }
+      const db = new sql(); // start-up runs the migration
+      try {
+        assert.deepEqual(db.featureFlag('makeup') && [db.featureFlag('makeup').enabled, db.featureFlag('makeup').start_at], [0, null]);
+        assert.deepEqual([db.featureFlag('missed_punch_notice').enabled, db.featureFlag('missed_punch_notice').start_at], [0, null]);
+        assert.equal(f.isFeatureOn(db, 'makeup', '2099-01-01 00:00'), false);
+        assert.equal(f.isFeatureOn(db, 'missed_punch_notice', '2099-01-01 00:00'), false);
+        // Each one got an audit row by the system, readable as a sentence.
+        const audit = db.featureAudit().filter((a) => a.actor_name.startsWith('系統更新'));
+        assert.deepEqual(audit.map((a) => [a.key, a.enabled, a.start_at, a.actor_id]).sort(), [
+          ['makeup', 0, null, 'system'], ['missed_punch_notice', 0, null, 'system'],
+        ]);
+        assert.equal(f.describeChange({ enabled: true, startAt: '2026-12-05 10:00' }, { enabled: false, startAt: null }, '2026-12-06 10:00'), '下架');
+
+        // A manager turns them on by hand: they are live.
+        db.setFeatureFlag('makeup', true, '2026-12-07 08:00', { id: 'admin1', name: 'Admin One' });
+        db.setFeatureFlag('missed_punch_notice', true, null, { id: 'admin1', name: 'Admin One' });
+        assert.equal(f.isFeatureOn(db, 'makeup', '2026-12-07 08:00'), true);
+        assert.equal(f.isFeatureOn(db, 'makeup', '2026-12-07 07:59'), false);
+        assert.equal(f.isFeatureOn(db, 'missed_punch_notice', '2026-12-07 08:00'), true);
+      } finally {
+        db.close();
+      }
+
+      // Restarting (and running the migration list again) never turns a manager's launch off again.
+      const again = new sql();
+      try {
+        assert.equal(again.featureFlag('makeup').enabled, 1);
+        assert.equal(again.featureFlag('missed_punch_notice').enabled, 1);
+      } finally {
+        again.close();
+      }
+      const check = new Database(file);
+      try {
+        assert.deepEqual(runMigrations(check).applied, []);
+        assert.equal(check.prepare(`SELECT COUNT(*) AS n FROM data_migration WHERE name = 'feature flags default off'`).get().n, 1);
+      } finally {
+        check.close();
+      }
+
+      // A database with no feature tables at all (production today): the tables are created,
+      // the migration is recorded without touching anything, and the first start writes both rows off.
+      const legacy = path.join(cwd, 'databases', 'legacy.db');
+      const l = new Database(legacy);
+      try {
+        l.exec(`CREATE TABLE clockinrecord (id TEXT NOT NULL,name TEXT NOT NULL,date DATETIME,num INT DEFAULT 1,clockin DATETIME,clockout DATETIME);`);
+        const applied = runMigrations(l).applied;
+        assert.ok(applied.includes(MIGRATION), applied.join('; '));
+        assert.equal(l.prepare('SELECT COUNT(*) AS n FROM feature_flag').get().n, 0);
+        assert.equal(l.prepare('SELECT COUNT(*) AS n FROM feature_audit').get().n, 0);
+        assert.deepEqual(runMigrations(l).applied, []);
+      } finally {
+        l.close();
+      }
+    } finally {
+      if (saved === undefined) delete process.env.FEATURE_OVERRIDES; else process.env.FEATURE_OVERRIDES = saved;
     }
   });
 });
@@ -277,6 +437,30 @@ test('feature endpoints: managers schedule, launch, cancel and take down release
     assert.equal(ours[2], '排定 2099-01-01 08:00 上線');
     assert.equal(ours[3], '設為未上線'); // stop on a feature that was never launched
     assert.equal(manage.json.history[0].name, '補打卡申請／補登審核');
+  });
+});
+
+test('default off over HTTP: a fresh server refuses every make-up endpoint until a manager launches it', async () => {
+  await withServer(async (server) => {
+    const flags = await server.get('/api/features', employee);
+    assert.deepEqual(flags.json.features, { makeup: false, missed_punch_notice: false });
+    const manage = await server.get('/api/features/manage', admin);
+    assert.ok(manage.json.features.every((f) => f.state === 'off' && f.live === false), manage.text);
+
+    const closed = (res) => { assert.equal(res.status, 403, res.text); assert.equal(res.json.message, '補打卡功能尚未開放'); };
+    closed(await server.get('/api/makeup/mine', employee));
+    closed(await server.post('/api/makeup/apply', { ...employee, date: '2026-01-05', kind: 'in', time: '08:40', reason: '忘記打卡' }));
+    closed(await server.get('/api/makeup/requests', { ...admin, state: 'all' }));
+    closed(await server.get('/api/makeup/audit', { ...admin, requestId: 1 }));
+    closed(await server.post('/api/makeup/review', { ...admin, requestId: 1, decision: 'approve' }));
+    // Still nothing filed behind the closed door.
+    assert.equal((await release(server, admin, 'makeup', 'launch')).status, 200);
+    const open = await server.get('/api/makeup/requests', { ...admin, state: 'all' });
+    assert.equal(open.status, 200, open.text);
+    assert.deepEqual(open.json.requests, []);
+    assert.equal((await server.get('/api/makeup/mine', employee)).status, 200);
+    // The notice feature is a separate switch and stayed off.
+    assert.equal((await server.get('/api/features', employee)).json.features.missed_punch_notice, false);
   });
 });
 
