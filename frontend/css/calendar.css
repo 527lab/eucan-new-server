@@ -171,8 +171,11 @@
 }
 
 .cal-line {
-	white-space: normal;
-	overflow-wrap: anywhere;
+	/* 同一人的一筆紀錄只佔一行；過長以省略號截斷，hover(title) 或點一下展開看全文 */
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
 	font-size: 0.8rem;
 	line-height: 1.25;
 	margin-bottom: 4px;
@@ -181,6 +184,11 @@
 	border-left: 3px solid var(--eu-brand);
 	border-radius: 4px;
 	color: var(--eu-ink);
+}
+
+.cal-line.is-expanded {
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 
 /* ---- 打卡紀錄 (admin/record.html) ---- */
