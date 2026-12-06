@@ -100,7 +100,7 @@ $(function () {
                 }
                 const reminders = Array.isArray(cell.reminders) ? cell.reminders : [];
                 const eventsHtml = reminders.length
-                    ? reminders.map(item => `<div class="cal-line">${escapeHtml(item)}</div>`).join("")
+                    ? reminders.map(item => `<div class="cal-line" title="${escapeHtml(item)}">${escapeHtml(item)}</div>`).join("")
                     : '';
                 html += `<td><div class="cal-day-label">${cell.day}日</div>${eventsHtml}</td>`;
             }
@@ -110,6 +110,11 @@ $(function () {
         html += "</tbody></table>";
         $("#calendarGrid").html(html);
     }
+
+    // 點一下展開／收合，讓觸控裝置也能看全文
+    $(document).on("click", ".cal-line", function () {
+        $(this).toggleClass("is-expanded");
+    });
 
     async function updateCalendar() {
         const monthIndex = parseInt($("#month").val(), 10);
