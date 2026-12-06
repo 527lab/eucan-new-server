@@ -825,6 +825,10 @@ app.get('/api/makeup/requests', (req: Request, res: Response) => {
       res.sendStatus(403);
       return;
     }
+    if (!isFeatureOn(sqlPlugin, 'makeup')) {
+      res.status(403).json({ message: '補打卡功能尚未開放' });
+      return;
+    }
     const actor = { id: account, type: ret['accountType'] };
     const rows = sqlPlugin.makeupRequests(stateRaw === 'all' ? undefined : stateRaw as MakeupState);
     res.json({
@@ -852,6 +856,10 @@ app.get('/api/makeup/audit', (req: Request, res: Response) => {
     const ret = sqlPlugin.checkHash(account, cookie);
     if (ret == null || ret['accountType'] !== 'admin') {
       res.sendStatus(403);
+      return;
+    }
+    if (!isFeatureOn(sqlPlugin, 'makeup')) {
+      res.status(403).json({ message: '補打卡功能尚未開放' });
       return;
     }
     res.json({ audit: sqlPlugin.makeupAudit(parseInt(requestId, 10)) });
@@ -894,6 +902,10 @@ app.post('/api/makeup/review', async (req: Request, res: Response) => {
     if (actor.type !== 'admin') {
       log.logFormat(`${account} was refused to review make-up request #${requestId}: not an admin.`);
       res.sendStatus(403);
+      return;
+    }
+    if (!isFeatureOn(sqlPlugin, 'makeup')) {
+      res.status(403).json({ message: '補打卡功能尚未開放' });
       return;
     }
     const request = sqlPlugin.getMakeupRequest(requestId);
