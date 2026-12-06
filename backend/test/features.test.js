@@ -24,9 +24,11 @@ test('features: release state follows readiness, the switch and the launch time;
 
     const row = (enabled, start) => ({ key: 'makeup', enabled: enabled ? 1 : 0, start_at: start, updated_by: 'a', updated_by_name: 'A', updated_at: 'x' });
     const env = {};
-    // No row yet: the first-start setting (on from 2026-12-01 00:00).
+    // No row yet: the first-start setting is 未上線 (initialLaunchAt null), at any time.
+    assert.deepEqual(f.FEATURES.map((d) => [d.key, d.initialLaunchAt]), [['makeup', null], ['missed_punch_notice', null]]);
+    assert.deepEqual(f.settingOf('makeup', undefined), { enabled: false, startAt: null });
     assert.equal(f.featureActiveAt('makeup', undefined, '2026-11-30 23:59', env), false);
-    assert.equal(f.featureActiveAt('makeup', undefined, '2026-12-01 00:00', env), true);
+    assert.equal(f.featureActiveAt('missed_punch_notice', undefined, '2099-01-01 00:00', env), false);
     assert.equal(f.featureActiveAt('makeup', row(true, null), '2000-01-01 00:00', env), true);
     assert.equal(f.featureActiveAt('makeup', row(false, null), '2099-01-01 00:00', env), false);
     assert.equal(f.featureActiveAt('makeup', row(true, '2027-01-01 08:00'), '2027-01-01 07:59', env), false);
@@ -48,7 +50,8 @@ test('features: release state follows readiness, the switch and the launch time;
 
     // Manager actions.
     assert.deepEqual(f.applyReleaseAction(ready, 'schedule', '2026-12-03T08:00', at), { ok: true, setting: { enabled: true, startAt: '2026-12-03 08:00' } });
-    assert.deepEqual(f.applyReleaseAction(ready, 'launch', null, at), { ok: true, setting: { enabled: true, startAt: null } });
+    // 立即上線 records the actual launch minute, not null.
+    assert.deepEqual(f.applyReleaseAction(ready, 'launch', null, at), { ok: true, setting: { enabled: true, startAt: at } });
     assert.deepEqual(f.applyReleaseAction(ready, 'stop', null, at), { ok: true, setting: { enabled: false, startAt: null } });
     assert.equal(f.applyReleaseAction(ready, 'schedule', at, at).status, 400); // not in the future
     assert.equal(f.applyReleaseAction(ready, 'schedule', 'soon', at).message, '上線時間不正確');
@@ -65,6 +68,10 @@ test('features: release state follows readiness, the switch and the launch time;
     assert.equal(f.describeChange(plan('2026-12-01 00:00'), off, '2026-11-26 10:00'), '取消排定（原定 2026-12-01 00:00 上線）');
     assert.equal(f.describeChange(plan('2026-12-01 00:00'), off, '2026-12-05 10:00'), '下架');
     assert.equal(f.describeChange(off, plan(null), '2026-12-05 10:00'), '立即上線');
+    assert.equal(f.describeChange(off, plan('2026-12-05 10:00'), '2026-12-05 10:00'), '立即上線');
+    // A launch with its time recorded still reads 立即上線 and is live (not scheduled).
+    const launched = f.applyReleaseAction(ready, 'launch', null, '2026-12-05 10:00').setting;
+    assert.equal(f.releaseState(ready, launched, '2026-12-05 10:00'), 'live');
     assert.equal(f.describeChange(null, off, '2026-12-05 10:00'), '設為未上線');
   });
 });
@@ -94,6 +101,7 @@ test('missed-punch notice feature: first start schedules 2026-12-01; a stored se
   await inWorkdir(async ({ load }) => {
     const { sql } = load('plugins/sql.js');
     const job = load('plugins/missed_punch.js');
+    const f = load('plugins/features.js');
     const db = new sql();
     const saved = process.env.FEATURE_OVERRIDES;
     delete process.env.FEATURE_OVERRIDES;
@@ -101,15 +109,17 @@ test('missed-punch notice feature: first start schedules 2026-12-01; a stored se
       // First start wrote one row per feature, recorded as 系統初始設定.
       const initial = db.featureAudit();
       assert.deepEqual(initial.map((a) => [a.key, a.enabled, a.start_at, a.actor_name]), [
-        ['makeup', 1, '2026-12-01 00:00', '系統初始設定'],
-        ['missed_punch_notice', 1, '2026-12-01 00:00', '系統初始設定'],
+        ['makeup', 0, null, '系統初始設定'],
+        ['missed_punch_notice', 0, null, '系統初始設定'],
       ]);
       // Starting again adds nothing.
       new sql().close();
       assert.equal(db.featureAudit().length, 2);
 
+      // Nothing is live until a manager schedules or launches it, whatever the date.
       assert.equal(job.noticeFeatureOn(db, '2026-11-30'), false);
-      assert.equal(job.noticeFeatureOn(db, '2026-12-01'), true);
+      assert.equal(job.noticeFeatureOn(db, '2026-12-01'), false);
+      assert.equal(job.noticeFeatureOn(db, '2099-01-01'), false);
 
       const lines = [];
       const log = { logFormat: (m) => lines.push(String(m)) };
@@ -119,6 +129,17 @@ test('missed-punch notice feature: first start schedules 2026-12-01; a stored se
 
       db.setFeatureFlag('missed_punch_notice', false, null, { id: 'admin1', name: 'Admin One' });
       assert.equal(job.noticeFeatureOn(db, '2026-12-01'), false);
+      // 立即上線 at 2026-12-05 10:00: days before it are not covered, that day and later are.
+      const launch = f.applyReleaseAction(f.featureDefinition('missed_punch_notice'), 'launch', null, '2026-12-05 10:00').setting;
+      db.setFeatureFlag('missed_punch_notice', launch.enabled, launch.startAt, { id: 'admin1', name: 'Admin One' });
+      assert.equal(db.featureFlag('missed_punch_notice').start_at, '2026-12-05 10:00');
+      assert.equal(job.noticeFeatureOn(db, '2026-12-04'), false);
+      assert.equal(job.noticeFeatureOn(db, '2026-12-05'), true);
+      assert.equal(job.noticeFeatureOn(db, '2026-12-06'), true);
+      const lateLog = { logFormat: () => {} };
+      const retro = await job.runMissedPunchCheck(db, lateLog, { date: '2026-12-04', isWorkingDay: async () => true });
+      assert.equal(retro.skipped, 'feature-off');
+      assert.deepEqual(retro.notified, []);
       db.setFeatureFlag('missed_punch_notice', true, '2026-12-03 00:00', { id: 'admin1', name: 'Admin One' });
       assert.equal(job.noticeFeatureOn(db, '2026-12-02'), false);
       assert.equal(job.noticeFeatureOn(db, '2026-12-03'), true);
@@ -130,13 +151,18 @@ test('missed-punch notice feature: first start schedules 2026-12-01; a stored se
       assert.equal(job.noticeFeatureOn(db, '2026-12-05'), false);
 
       const audit = db.featureAudit();
-      assert.equal(audit.length, 5);
-      assert.equal(audit[4].start_at, '2026-12-05 23:00'); // oldest first
+      assert.equal(audit.length, 6);
+      assert.equal(audit[5].start_at, '2026-12-05 23:00'); // oldest first
     } finally {
       if (saved === undefined) delete process.env.FEATURE_OVERRIDES; else process.env.FEATURE_OVERRIDES = saved;
       db.close();
     }
   });
+});
+
+test('docker-compose-dev.yml keeps real mail off by default (MAIL_TEST_MODE or MAIL_DISABLED)', () => {
+  const compose = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'docker-compose-dev.yml'), 'utf8');
+  assert.match(compose, /^\s+(MAIL_TEST_MODE|MAIL_DISABLED):\s*"?1"?\s*$/m);
 });
 
 test('announcements: validation of the admin form', async () => {
@@ -190,21 +216,21 @@ test('feature endpoints: managers schedule, launch, cancel and take down release
     assert.equal((await server.get('/api/features/manage', employee)).status, 403);
     assert.equal((await release(server, employee, 'makeup', 'launch')).status, 403);
 
-    // First start: both scheduled for 2026-12-01, recorded as 系統初始設定.
+    // First start: both 未上線, recorded as 系統初始設定.
     const fresh = await server.get('/api/features/manage', admin);
     assert.equal(fresh.status, 200, fresh.text);
     const first = fresh.json.features.find((f) => f.key === 'makeup');
     assert.equal(first.ready, true);
     assert.equal(first.forced, null);
     assert.equal(first.updatedByName, '系統初始設定');
-    assert.equal(first.launchAt, first.state === 'scheduled' || first.state === 'live' ? '2026-12-01 00:00' : null);
-    // Before 12/1 the first-start rows read 「排定…上線」; run after it, 「立即上線」.
-    const startText = (t) => ['排定 2026-12-01 00:00 上線', '立即上線'].includes(t);
+    assert.equal(first.state, 'off');
+    assert.equal(first.launchAt, null);
+    assert.equal(first.live, false);
     assert.deepEqual(fresh.json.history.map((h) => [h.name, h.actorName]), [
       ['未打卡通知信', '系統初始設定'],
       ['補打卡申請／補登審核', '系統初始設定'],
     ]);
-    assert.ok(fresh.json.history.every((h) => startText(h.text)), JSON.stringify(fresh.json.history));
+    assert.ok(fresh.json.history.every((h) => h.text === '設為未上線'), JSON.stringify(fresh.json.history));
 
     // Take down: the navbar flag is false and the employee endpoints refuse.
     let res = await release(server, admin, 'makeup', 'stop');
@@ -231,6 +257,8 @@ test('feature endpoints: managers schedule, launch, cancel and take down release
     assert.match(res.json.message, /立即上線/);
     res = await release(server, admin, 'makeup', 'launch');
     assert.equal(res.json.feature.state, 'live');
+    // 立即上線 records the launch time (Taipei, to the minute) in the stored setting.
+    assert.match(res.json.feature.launchAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
     assert.equal((await server.get('/api/features', employee)).json.features.makeup, true);
     assert.equal((await server.get('/api/makeup/mine', employee)).status, 200);
 
@@ -247,7 +275,7 @@ test('feature endpoints: managers schedule, launch, cancel and take down release
     assert.equal(ours[0], '立即上線'); // newest first
     assert.equal(ours[1], '上線時間從 2099-01-01 08:00 改為 2099-01-03 08:00');
     assert.equal(ours[2], '排定 2099-01-01 08:00 上線');
-    assert.ok(['下架', '取消排定（原定 2026-12-01 00:00 上線）'].includes(ours[3]), ours[3]);
+    assert.equal(ours[3], '設為未上線'); // stop on a feature that was never launched
     assert.equal(manage.json.history[0].name, '補打卡申請／補登審核');
   });
 });

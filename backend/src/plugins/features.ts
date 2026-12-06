@@ -7,8 +7,9 @@
  *
  *  - ready=false（開發中）的功能永遠不會上線，管理頁也不能排定。
  *  - 設定存在 feature_flag 表（enabled＋start_at），每次修改寫一筆 feature_audit。
- *    新登記的功能第一次啟動時自動寫入初始設定（initialLaunchAt），紀錄的
- *    修改人為「系統初始設定」。
+ *    新登記的功能第一次啟動時自動寫入初始設定（initialLaunchAt；null 表示
+ *    未上線，要由主管排定或立即上線），紀錄的修改人為「系統初始設定」。
+ *  - 立即上線存「現在的台北時間」當上線時間；上線時間之前的日期不算已開。
  *  - 上線與否用台北時間 "YYYY-MM-DD HH:MM" 字串比對，時間一到下一次判斷
  *    就是上線，不需要另外的排程器。
  *  - FEATURE_OVERRIDES（例如 "makeup=on,missed_punch_notice=off"）可強制
@@ -33,14 +34,14 @@ export const FEATURES: readonly FeatureDefinition[] = Object.freeze([
     name: '補打卡申請／補登審核',
     description: '員工導覽列的「補打卡申請」與主管端「補登審核」。未上線時入口隱藏，員工無法送出申請。',
     ready: true,
-    initialLaunchAt: '2026-12-01 00:00',
+    initialLaunchAt: null,
   },
   {
     key: 'missed_punch_notice',
     name: '未打卡通知信',
     description: '每天 23:30 檢查當天出勤，上班或下班沒打卡的員工會收到「祐肯企業上下班未打卡系統通知」。',
     ready: true,
-    initialLaunchAt: '2026-12-01 00:00',
+    initialLaunchAt: null,
   },
 ]);
 
@@ -167,7 +168,8 @@ export function applyReleaseAction(
   if (!definition.ready && action !== 'stop') {
     return { ok: false, status: 409, message: '這個功能還在開發中，開發完成並部署後才能排定上線' };
   }
-  if (action === 'launch') return { ok: true, setting: { enabled: true, startAt: null } };
+  // 立即上線也記下實際上線時間：之後檢查「上線前的日期」時不會被當成已開。
+  if (action === 'launch') return { ok: true, setting: { enabled: true, startAt: minute } };
   if (action === 'stop') return { ok: true, setting: { enabled: false, startAt: null } };
   const startAt = normalizeMinute(rawStart);
   if (!startAt) return { ok: false, status: 400, message: '上線時間不正確' };

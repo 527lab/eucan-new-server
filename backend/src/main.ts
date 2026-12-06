@@ -980,7 +980,7 @@ function featureView(definition: FeatureDefinition, minute: string) {
     description: definition.description,
     ready: definition.ready,
     state,
-    // 已排定：預計上線時間；已上線：上線時間（立即上線的沒有時間，改用最後修改時間）。
+    // 已排定：預計上線時間；已上線：上線時間（舊資料的立即上線沒有時間，改用最後修改時間）。
     launchAt: state === 'scheduled' || state === 'live' ? setting.startAt : null,
     live: featureActiveAt(definition.key, row, minute),
     forced: forced === undefined ? null : forced,

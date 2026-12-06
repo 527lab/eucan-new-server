@@ -106,6 +106,69 @@ function notices(file) {
   }
 }
 
+test('missed-punch schedule: the timer is fixed to its date; a start-up run that ends after 23:30 or midnight catches up', async () => {
+  await inWorkdir(async ({ load }) => {
+    const job = load('plugins/missed_punch.js');
+
+    // nextNoticeRun names the date its 23:30 belongs to.
+    assert.deepEqual(job.nextNoticeRun(new Date('2026-12-01T15:29:00Z')), { date: '2026-12-01', delayMs: 61 * 1000 });
+    assert.equal(job.nextNoticeRun(new Date('2026-12-01T15:31:00Z')).date, '2026-12-02'); // 23:31 Taipei
+    assert.equal(job.nextNoticeRun(new Date('2026-12-01T16:10:00Z')).date, '2026-12-02'); // 00:10 on 2 Dec
+
+    // catchUpDates: what is due now and was not checked yet.
+    assert.deepEqual(job.catchUpDates(['2026-11-30'], new Date('2026-12-01T15:29:00Z')), []);
+    assert.deepEqual(job.catchUpDates(['2026-11-30'], new Date('2026-12-01T15:31:00Z')), ['2026-12-01']);
+    assert.deepEqual(job.catchUpDates(['2026-11-30', '2026-12-01'], new Date('2026-12-01T15:31:00Z')), []);
+    // Past midnight the day that just ended is the one still owed.
+    assert.deepEqual(job.catchUpDates(['2026-11-30'], new Date('2026-12-01T16:05:00Z')), ['2026-12-01']);
+
+    // Drive the scheduler with a fake clock and fake timers.
+    const drive = async (start, steps) => {
+      let clock = start.getTime();
+      const calls = [];
+      const timers = [];
+      const done = job.startNoticeScheduler({
+        now: () => new Date(clock),
+        setTimer: (fn, ms) => timers.push({ fn, ms }),
+        run: async (dates) => {
+          calls.push([...dates]);
+          clock += steps.shift() || 0; // how long this run takes
+        },
+      });
+      await done;
+      return { calls, timers, clock: () => clock, advance: (ms) => { clock += ms; } };
+    };
+
+    // Started at 23:29:50 and the run takes 60 s: it ends after 23:30, so today is checked too.
+    let r = await drive(new Date('2026-12-01T15:29:50Z'), [60 * 1000, 0]);
+    assert.deepEqual(r.calls, [['2026-11-30'], ['2026-12-01']]);
+    assert.equal(r.timers.length, 1);
+
+    // Started well before 23:30 and quick: only the usual start-up list, no extra run.
+    r = await drive(new Date('2026-12-01T10:00:00Z'), [1000]);
+    assert.deepEqual(r.calls, [['2026-11-30']]);
+
+    // Started after 23:30: yesterday and today in one go, nothing extra afterwards.
+    r = await drive(new Date('2026-12-01T15:40:00Z'), [1000]);
+    assert.deepEqual(r.calls, [['2026-11-30', '2026-12-01']]);
+
+    // The start-up run crosses midnight (23:29:30 -> 00:05): the day that just ended is still checked.
+    r = await drive(new Date('2026-12-01T15:29:30Z'), [36 * 60 * 1000, 0]);
+    assert.deepEqual(r.calls, [['2026-11-30'], ['2026-12-01']]);
+
+    // The timer set for 12-01 runs 12-01 even when it fires after midnight (a late callback).
+    r = await drive(new Date('2026-12-01T10:00:00Z'), [1000]);
+    assert.equal(r.timers.length, 1);
+    r.advance(r.timers[0].ms + 40 * 60 * 1000); // fires at 00:11 on 2 Dec Taipei
+    r.timers[0].fn();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(r.calls[r.calls.length - 1], ['2026-12-01']);
+    // ...and the next timer targets 2 Dec, one 23:30 later.
+    assert.equal(r.timers.length, 2);
+    assert.equal(r.timers[1].ms, (23 * 60 + 20) * 60 * 1000); // fired at 00:10:01, due 23:30:01
+  });
+});
+
 test('missed-punch notice: text is exactly the given wording; sending is on unless a test switch keeps it in the outbox', async () => {
   await withJob(async ({ job }) => {
     assert.equal(job.MISSED_PUNCH_SUBJECT, SUBJECT);

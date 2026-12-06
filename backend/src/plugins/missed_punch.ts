@@ -90,14 +90,29 @@ export function makeupCardsBefore(now: Date = new Date()): string {
   return pastNoticeTime(now) ? shiftDate(today, 1) : today;
 }
 
-/** Milliseconds until the next 23:30 Taipei (at least one second). */
-export function msUntilNextNoticeTime(now: Date = new Date()): number {
+/**
+ * The next 23:30 Taipei after `now`: the Taipei date it belongs to, and the
+ * milliseconds to wait for it (one second past, at least one second). The
+ * date is fixed here so a timer that fires late, even after midnight, still
+ * checks the day it was set for.
+ */
+export function nextNoticeRun(now: Date = new Date()): { date: string, delayMs: number } {
   const [hh, mm] = NOTICE_TIME.split(':').map((part) => parseInt(part, 10));
-  const [y, m, d] = taipeiToday(now).split('-').map((part) => parseInt(part, 10));
+  const today = taipeiToday(now);
+  const [y, m, d] = today.split('-').map((part) => parseInt(part, 10));
   // 23:30 Taipei is 15:30 UTC on the same calendar day.
   let target = Date.UTC(y, m - 1, d, hh - 8, mm, 0);
-  if (target <= now.getTime()) target += 24 * 60 * 60 * 1000;
-  return Math.max(target - now.getTime() + 1000, 1000);
+  let date = today;
+  if (target <= now.getTime()) {
+    target += 24 * 60 * 60 * 1000;
+    date = shiftDate(today, 1);
+  }
+  return { date, delayMs: Math.max(target - now.getTime() + 1000, 1000) };
+}
+
+/** Milliseconds until the next 23:30 Taipei (at least one second). */
+export function msUntilNextNoticeTime(now: Date = new Date()): number {
+  return nextNoticeRun(now).delayMs;
 }
 
 /** Is `date` a working day in the office calendar? Throws when it cannot tell. */
@@ -398,6 +413,44 @@ export function startupCheckDates(now: Date = new Date()): string[] {
   return dates;
 }
 
+/** Days that are due at `now` but not checked yet (see startupCheckDates). */
+export function catchUpDates(checked: readonly string[], now: Date = new Date()): string[] {
+  return startupCheckDates(now).filter((date) => !checked.includes(date));
+}
+
+export type NoticeSchedulerDeps = {
+  /** Checks the given days one after another. */
+  run: (dates: string[]) => Promise<void>;
+  now: () => Date;
+  setTimer: (fn: () => void, ms: number) => void;
+};
+
+/**
+ * Start-up run, then one run every 23:30.
+ *
+ * A long start-up run can finish after 23:30 (or after midnight); whatever
+ * became due meanwhile (today's check, or the day that has just ended) is run
+ * before the timer is set. Each timer is set for a fixed date, so a callback
+ * that fires after midnight still checks the day it was set for.
+ */
+export function startNoticeScheduler(deps: NoticeSchedulerDeps): Promise<void> {
+  const scheduleNext = (): void => {
+    const { date, delayMs } = nextNoticeRun(deps.now());
+    deps.setTimer(() => {
+      void deps.run([date]).finally(scheduleNext);
+    }, delayMs);
+  };
+  return (async () => {
+    const checked: string[] = [];
+    let due = startupCheckDates(deps.now());
+    while (due.length) {
+      checked.push(...due);
+      await deps.run(due);
+      due = catchUpDates(checked, deps.now());
+    }
+  })().finally(scheduleNext);
+}
+
 /**
  * Check every day at 23:30 Taipei time, plus once at start-up (see
  * startupCheckDates). MISSED_PUNCH_CHECK=0 turns the schedule off entirely;
@@ -419,10 +472,5 @@ export function startMissedPunchSchedule(sqlPlugin: sql, log: logger, mail: mail
       }
     }
   };
-  const scheduleNext = (): void => {
-    setTimeout(() => {
-      void run([taipeiToday()]).finally(scheduleNext);
-    }, msUntilNextNoticeTime(new Date()));
-  };
-  void run(startupCheckDates()).finally(scheduleNext);
+  void startNoticeScheduler({ run, now: () => new Date(), setTimer: (fn, ms) => { setTimeout(fn, ms); } });
 }
