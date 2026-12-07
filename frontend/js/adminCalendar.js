@@ -111,11 +111,6 @@ $(function () {
         $("#calendarGrid").html(html);
     }
 
-    // 點一下展開／收合，讓觸控裝置也能看全文
-    $(document).on("click", ".cal-line", function () {
-        $(this).toggleClass("is-expanded");
-    });
-
     async function updateCalendar() {
         const monthIndex = parseInt($("#month").val(), 10);
         const yearIndex = parseInt($("#year").val(), 10);
