@@ -134,17 +134,18 @@
 
 /* ---- Month table that employeeCalendar.js / adminCalendar.js render ---- */
 .calendar-table {
-	width: 100%;
+	/* 欄寬隨內容變寬；表格過寬時由外層 .calendar-shell 水平捲動 */
+	width: max-content;
 	border-collapse: collapse;
-	table-layout: fixed;
-	min-width: 980px;
+	table-layout: auto;
+	/* 內容少時仍撐滿外層，至少 980px */
+	min-width: max(980px, 100%);
 }
 
 .calendar-table th,
 .calendar-table td {
 	border: 1px solid var(--eu-border);
 	vertical-align: top;
-	width: 14.285%;
 	height: 110px;
 	padding: 6px 8px;
 	font-size: var(--eu-fs-sm);
@@ -171,11 +172,8 @@
 }
 
 .cal-line {
-	/* 同一人的一筆紀錄只佔一行；過長以省略號截斷，hover(title) 或點一下展開看全文 */
+	/* 同一人的一筆紀錄只佔一行，不換行、不省略；格子（整張表）隨內容變寬 */
 	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	cursor: pointer;
 	font-size: 0.8rem;
 	line-height: 1.25;
 	margin-bottom: 4px;
@@ -184,11 +182,6 @@
 	border-left: 3px solid var(--eu-brand);
 	border-radius: 4px;
 	color: var(--eu-ink);
-}
-
-.cal-line.is-expanded {
-	white-space: normal;
-	overflow-wrap: anywhere;
 }
 
 /* ---- 打卡紀錄 (admin/record.html) ---- */
