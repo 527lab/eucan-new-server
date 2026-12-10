@@ -20,7 +20,7 @@
 | `frontend/index.html`（登入頁） | app | 單一表單頁 |
 | 以上全部在 ≤480px（量測用 390×844） | ＋mobile | 疊加 `mobile` profile；不另做手機專屬版面（見 §5 的行事曆例外） |
 
-畫面由 JS 組成（`frontend/js/**` 產生表格與卡片），所以 `.ui-review.json` 的 `frontendGlobs` 含 `frontend/js/**`。
+畫面由 JS 組成（`frontend/js/**` 產生表格與卡片），所以 `.ui-review.json` 的 `frontendGlobs` 是 `frontend/**`（含 css、html、js）加 `tests/calendar-visual/**`（拍照工具一改也觸發 B 線）；它是在 workflow 預設範圍之上「加入」，不比預設小。
 
 ## 2. Token
 
