@@ -207,7 +207,9 @@ export async function main(year: number, month: number, sqlPlugin: sql): Promise
   // ---------------------------
   // Write the Excel File
   // ---------------------------
-  await workbook.xlsx.writeFile(`/app/calendars/${year}-${month}calendar.xlsx`);
+  // CALENDAR_OUTPUT_DIR lets tests write somewhere other than the image's /app/calendars.
+  const outputDir = process.env.CALENDAR_OUTPUT_DIR || '/app/calendars';
+  await workbook.xlsx.writeFile(`${outputDir}/${year}-${month}calendar.xlsx`);
   console.log('Excel file "calendar.xlsx" has been created.');
 }
 

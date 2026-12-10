@@ -139,13 +139,55 @@ $(function () {
         }
     }
 
+    const reloadButton = $("#upData");
+    const reloadLabel = reloadButton.text();
+    const archiveStatus = $("#archiveStatus");
+    let archiveBusy = false;
+
+    // Inline, non-blocking feedback for the archive action (success or failure).
+    function showArchiveStatus(kind, message) {
+        archiveStatus
+            .removeClass("d-none alert-info alert-success alert-danger")
+            .addClass(`alert-${kind}`)
+            .attr("role", kind === "danger" ? "alert" : "status")
+            .text(message);
+    }
+
+    function setArchiveBusy(busy) {
+        archiveBusy = busy;
+        reloadButton.prop("disabled", busy).attr("aria-busy", busy ? "true" : "false");
+        if (busy) {
+            reloadButton.empty()
+                .append($('<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>'))
+                .append(document.createTextNode("處理中…"));
+        } else {
+            reloadButton.text(reloadLabel);
+        }
+    }
+
     async function reloadAndWriteArchive() {
+        if (archiveBusy) {
+            return;
+        }
         const monthIndex = parseInt($("#month").val(), 10);
         const yearIndex = parseInt($("#year").val(), 10);
-        const writePromise = writeArchive(yearIndex, monthIndex);
-        await updateCalendar();
-        const wrote = await writePromise;
-        alert(wrote ? "備查檔已寫入" : "備查檔寫入失敗");
+        setArchiveBusy(true);
+        showArchiveStatus("info", `處理中：重新載入 ${yearIndex} 年 ${monthIndex} 月並寫入備查檔…`);
+        try {
+            const writePromise = writeArchive(yearIndex, monthIndex);
+            await updateCalendar();
+            const wrote = await writePromise;
+            if (wrote) {
+                showArchiveStatus("success", `已重新載入，並將 ${yearIndex} 年 ${monthIndex} 月寫入備查檔。`);
+            } else {
+                showArchiveStatus("danger", `備查檔寫入失敗（${yearIndex} 年 ${monthIndex} 月），請稍後再試。`);
+            }
+        } catch (e) {
+            console.error(e);
+            showArchiveStatus("danger", `重新載入或寫入備查檔失敗（${yearIndex} 年 ${monthIndex} 月），請稍後再試。`);
+        } finally {
+            setArchiveBusy(false);
+        }
     }
 
     async function initializeCalendar() {
