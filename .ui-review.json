@@ -1,0 +1,4 @@
+{
+  "frontendGlobs": ["frontend/js/**"],
+  "capture": "node tests/calendar-visual/capture.mjs {out}"
+}
