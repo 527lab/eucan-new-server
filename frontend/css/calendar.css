@@ -134,18 +134,21 @@
 
 /* ---- Month table that employeeCalendar.js / adminCalendar.js render ---- */
 .calendar-table {
-	/* 欄寬隨內容變寬；表格過寬時由外層 .calendar-shell 水平捲動 */
+	/* 欄寬貼合內容；表格過寬時由外層 .calendar-shell 水平捲動。
+	   不可設 min-width:100%／固定下限：auto 版面會把多出來的寬度按內容比例分給各欄，
+	   有紀錄的欄被撐寬、右邊留下大片空白（eucan#15）。 */
 	width: max-content;
 	border-collapse: collapse;
 	table-layout: auto;
-	/* 內容少時仍撐滿外層，至少 980px */
-	min-width: max(980px, 100%);
+	min-width: 0;
 }
 
 .calendar-table th,
 .calendar-table td {
 	border: 1px solid var(--eu-border);
 	vertical-align: top;
+	/* 空欄的最小寬度，避免縮成只剩日期 */
+	min-width: 7.5rem;
 	height: 110px;
 	padding: 6px 8px;
 	font-size: var(--eu-fs-sm);
