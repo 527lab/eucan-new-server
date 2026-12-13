@@ -43,12 +43,13 @@
 						<option value="11">11月</option>
 						<option value="12">12月</option>
 					</select>
-					<button id="upData" class="btn btn-primary">重新載入</button>
+					<button id="upData" type="button" class="btn btn-primary" title="重新載入畫面，並將這個月的行事曆寫入備查檔">重新載入並寫入備查檔</button>
 					<a class="btn btn-outline-secondary"
 						href="https://drive.google.com/drive/folders/1YkJ9qs0lIDk5BfGMr_xV5bA7YmFn7S_p?usp=sharing" data-cloud-link="calendar"
 						target="_blank" rel="noopener">查看雲端歷史資料</a>
 				</div>
 			</div>
+			<div id="archiveStatus" class="alert py-2 mb-3 d-none" role="status" aria-live="polite"></div>
 			<div id="calendarGrid" class="calendar-shell"></div>
 		</div>
 	</main>
