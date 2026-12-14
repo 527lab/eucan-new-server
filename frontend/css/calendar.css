@@ -134,20 +134,20 @@
 
 /* ---- Month table that employeeCalendar.js / adminCalendar.js render ---- */
 .calendar-table {
-	/* 欄寬貼合內容；表格過寬時由外層 .calendar-shell 水平捲動。
-	   不可設 min-width:100%／固定下限：auto 版面會把多出來的寬度按內容比例分給各欄，
-	   有紀錄的欄被撐寬、右邊留下大片空白（eucan#15）。 */
-	width: max-content;
+	/* 填滿容器、7 欄平均分配（David 2026-12-14 驗收，取代 eucan#15 的「欄寬貼合內容」）。
+	   table-layout 維持 auto：內容較長的欄（nowrap 的 .cal-line）仍可撐寬；
+	   內容總寬超過容器時整張表變寬，由外層 .calendar-shell 水平捲動，不截斷、不換行、不加省略號。 */
+	width: 100%;
 	border-collapse: collapse;
 	table-layout: auto;
-	min-width: 0;
 }
 
 .calendar-table th,
 .calendar-table td {
 	border: 1px solid var(--eu-border);
 	vertical-align: top;
-	/* 空欄的最小寬度，避免縮成只剩日期 */
+	/* 7 欄各佔 1/7；空欄的最小寬度避免窄螢幕縮成只剩日期 */
+	width: 14.2857%;
 	min-width: 7.5rem;
 	height: 110px;
 	padding: 6px 8px;
