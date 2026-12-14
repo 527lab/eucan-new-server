@@ -1,4 +1,4 @@
-// 行事曆視覺驗收（eucan#13 / #15）：以假資料渲染主管／員工行事曆，截圖並量測欄寬。
+// 行事曆視覺驗收（eucan#13 / #15 / #15b）：以假資料渲染主管／員工行事曆，截圖並量測欄寬。
 // 不進正式頁面、不連後端、不連測試站：靜態伺服 frontend/，並用 playwright 攔截 /api/calendar/*
 // （bootstrap 仍由 CDN 載入，需能連外）。
 //
@@ -11,7 +11,13 @@
 //   metrics.json 是每個畫面的量測摘要（含每欄寬度與該欄最長一行的外框寬度）。
 // 輸出請放在 git 忽略的位置，不要 commit 截圖。
 //
-// --check：量測不符合驗收時以結束碼 1 結束（E1 欄寬貼合、E2 單行無省略號、E3 手機可捲到週六）。
+// --check：量測不符合驗收時以結束碼 1 結束：
+//   V1 表格填滿容器（不需捲動時，表格寬 = 容器內寬，誤差 ≤ 2px）
+//   V2 內容都短時 7 欄等寬（差 ≤ 2px）；有長內容的欄比其他欄寬
+//   V3 內容超過容器時表格比容器寬、可水平捲動、不截斷
+//   V4 一筆一行：white-space nowrap、無省略號、clipped = 0、multiLine = 0
+//   手機 390 可捲到週六欄
+// （David 2026-12-14 驗收後的規則：填滿容器、平均分欄、長內容可撐寬；取代 #15 的「欄寬貼合內容」。）
 //
 // Playwright 不是 repo 依賴：先找一般 resolve，再找 UI_REVIEW_PLAYWRIGHT_DIR（指到含 playwright 的 node_modules），
 // 再找 `npm root -g`。measure.js 找 UI_REVIEW_DIR／WORKFLOW_UI_REVIEW_DIR／~/work/agent-skills/ui-review。
@@ -73,9 +79,10 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 // dataset:
-//   short  只有短字（像 David 2026-12-07 在測試站看到的）：欄寬要貼合內容（E1）
+//   short  只有短字（像 David 2026-12-07 在測試站看到的）：填滿容器，有較長內容的欄稍寬
 //   normal 一般資料
-//   long   長名字＋長假別＋長時段：仍單行、無省略號（E2）
+//   tiny   每筆都只有人名（內容全都很短）：7 欄應等寬
+//   long   長名字＋長假別＋長時段：仍單行、無省略號、超過容器時整張表捲動
 function buildWeeks(kind) {
 	const first = new Date(YEAR, MONTH - 1, 1).getDay();
 	const days = new Date(YEAR, MONTH, 0).getDate();
@@ -85,6 +92,9 @@ function buildWeeks(kind) {
 		let reminders = [];
 		if (kind === 'short') {
 			reminders = short[d] || [];
+		} else if (kind === 'tiny') {
+			if (d % 4 === 0) reminders = ['黃婉婷'];
+			if (d % 9 === 0) reminders.push('林志明');
 		} else if (kind === 'normal') {
 			if (d % 3 === 0) reminders = ['王小明 事假 09:00-12:00', '林美玲 特休 全天'];
 			if (d % 7 === 0) reminders.push('陳大文 病假 13:00-18:00');
@@ -148,11 +158,9 @@ function measureColumns() {
 			l.style.width = prev;
 		}
 		const colWidth = th.getBoundingClientRect().width;
-		const floor = parseFloat(getComputedStyle(th).minWidth) || 0;   // 欄最小寬度（calendar.css 的 7.5rem）
 		return {
 			col: th.textContent.trim(),
 			width: Math.round(colWidth),
-			atFloor: colWidth <= floor + 1,
 			lines: lines.length,
 			longestLine: lines.length ? Math.round(longest) : null,
 			slack: lines.length ? Math.round(colWidth - longest) : null,
@@ -162,8 +170,14 @@ function measureColumns() {
 	const cs = getComputedStyle(lines[0]);
 	const lastTh = heads[heads.length - 1].getBoundingClientRect();
 	const sr = shell.getBoundingClientRect();
+	const scs = getComputedStyle(shell);
+	const containerInner = shell.clientWidth - parseFloat(scs.paddingLeft) - parseFloat(scs.paddingRight);
+	const widths = columns.map(c => c.width);
 	return {
 		columns,
+		containerInner: Math.round(containerInner * 10) / 10,
+		tableWidthExact: Math.round(table.getBoundingClientRect().width * 10) / 10,
+		colSpread: Math.max(...widths) - Math.min(...widths),
 		lines: lines.length,
 		whiteSpace: cs.whiteSpace, overflow: cs.overflow, textOverflow: cs.textOverflow,
 		clipped: lines.filter(l => l.scrollWidth > l.clientWidth).length,
@@ -183,6 +197,10 @@ for (const role of ['admin', 'employee']) {
 		{ kind: 'short', size: 'd', name: `calendar-${role}`, measure: true },
 		{ kind: 'short', size: 'm', name: `calendar-${role}`, measure: true },
 		// 其餘情境給人看（不輸出量測 JSON）
+		{ kind: 'short', vp: { width: 1920, height: 1080 }, name: `${role}-short-1920` },
+		{ kind: 'tiny', size: 'd', name: `${role}-tiny-desktop` },
+		{ kind: 'tiny', vp: { width: 1920, height: 1080 }, name: `${role}-tiny-1920` },
+		{ kind: 'long', vp: { width: 1920, height: 1080 }, name: `${role}-long-1920` },
 		{ kind: 'long', size: 'd', name: `${role}-long-desktop` },
 		{ kind: 'long', vp: { width: 1024, height: 800 }, name: `${role}-long-1024` },
 		{ kind: 'long', vp: { width: 1600, height: 800 }, name: `${role}-long-wide` },
@@ -218,34 +236,44 @@ await browser.close();
 server.close();
 
 // ---- 驗收判定 ----
-const MAX_SLACK = 24;
+const TOL = 2;
 const failures = [];
 for (const s of shots) {
 	const tag = `${s.role}/${s.name}`;
-	if (s.clipped || s.multiLine) failures.push(`${tag}：clipped=${s.clipped} multiLine=${s.multiLine}（E2 要為 0）`);
+	// V4 一筆一行、不換行、無省略號
+	if (s.clipped || s.multiLine) failures.push(`${tag}：clipped=${s.clipped} multiLine=${s.multiLine}（要為 0）`);
 	if (s.textOverflow === 'ellipsis') failures.push(`${tag}：出現省略號（text-overflow: ellipsis）`);
 	if (s.whiteSpace !== 'nowrap') failures.push(`${tag}：white-space=${s.whiteSpace}（要 nowrap）`);
-	if (s.kind === 'short' && s.viewport === '1280x800') {
-		for (const c of s.columns) {
-			// 欄寬被最小寬度（7.5rem，避免空欄縮成只剩日期）撐住的欄不算：那是設計下限，不是內容撐出來的空白
-			if (c.lines && !c.atFloor && c.slack > MAX_SLACK) failures.push(`${tag}：週${c.col}欄寬 ${c.width}px，最長一行 ${c.longestLine}px，空白 ${c.slack}px > ${MAX_SLACK}（E1）`);
-		}
+	if (!s.scrollable) {
+		// V1 不需捲動時表格填滿容器
+		if (Math.abs(s.tableWidthExact - s.containerInner) > TOL) failures.push(`${tag}：表格寬 ${s.tableWidthExact}px ≠ 容器內寬 ${s.containerInner}px（V1，誤差 ≤ ${TOL}px）`);
+	} else if (s.tableWidthExact <= s.containerInner) {
+		// V3 需要捲動時表格要比容器寬
+		failures.push(`${tag}：可捲動但表格寬 ${s.tableWidthExact}px ≤ 容器內寬 ${s.containerInner}px（V3）`);
+	}
+	// V2 內容都短時 7 欄等寬
+	if (s.kind === 'tiny' && !s.scrollable && s.colSpread > TOL) failures.push(`${tag}：內容都短但各欄寬差 ${s.colSpread}px > ${TOL}（V2）`);
+	// V2 有較長內容的欄比其他欄寬
+	if (s.kind === 'short' && !s.scrollable) {
+		const empty = s.columns.filter(c => !c.lines).map(c => c.width);
+		for (const c of s.columns.filter(c => c.lines && c.width < c.longestLine)) failures.push(`${tag}：週${c.col}欄寬 ${c.width}px < 最長一行 ${c.longestLine}px`);
+		if (empty.length && Math.max(...s.columns.map(c => c.width)) <= Math.min(...empty)) failures.push(`${tag}：沒有任何欄因較長內容而比空欄寬（V2）`);
 	}
 	if (s.viewport === '390x844') {
-		if (!s.scrollable) failures.push(`${tag}：手機表格不能左右捲動（E3）`);
-		if (!s.scrolledEnd || !s.scrolledEnd.lastColVisible) failures.push(`${tag}：手機捲到最右仍看不到週六欄（E3）`);
+		if (!s.scrollable) failures.push(`${tag}：手機表格不能左右捲動`);
+		if (!s.scrolledEnd || !s.scrolledEnd.lastColVisible) failures.push(`${tag}：手機捲到最右仍看不到週六欄`);
 	}
 }
 
-for (const s of shots.filter(x => x.kind === 'short' && x.viewport === '1280x800')) {
-	console.log(`\n${s.role}/${s.name} ${s.viewport} 表格寬 ${s.tableWidth}px`);
+for (const s of shots.filter(x => ['short', 'tiny'].includes(x.kind) && ['1280x800', '1920x1080'].includes(x.viewport))) {
+	console.log(`\n${s.role}/${s.name} ${s.kind} ${s.viewport} 表格寬 ${s.tableWidthExact}px／容器內寬 ${s.containerInner}px／欄寬差 ${s.colSpread}px`);
 	console.table(s.columns);
 }
 console.table(shots.map(({ columns, scrolledEnd, ...r }) => ({ ...r, endVisible: scrolledEnd ? scrolledEnd.lastColVisible : '' })));
-fs.writeFileSync(path.join(outDir, 'metrics.json'), JSON.stringify({ maxSlack: MAX_SLACK, failures, shots }, null, 2));
+fs.writeFileSync(path.join(outDir, 'metrics.json'), JSON.stringify({ tolerancePx: TOL, failures, shots }, null, 2));
 if (failures.length) {
 	console.error(`\n驗收未過（${failures.length}）：\n- ${failures.join('\n- ')}`);
 	if (check) process.exit(1);
 } else {
-	console.log('\n驗收全過：E1 欄寬貼合、E2 單行無省略號、E3 手機可捲到週六。');
+	console.log('\n驗收全過：V1 填滿容器、V2 平均分欄且長內容可撐寬、V3 過長時可捲動、V4 一筆一行。');
 }
