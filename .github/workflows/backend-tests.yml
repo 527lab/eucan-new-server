@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           # Same Node as the backend image (backend/Dockerfile).
-          node-version: 20.20.2
+          node-version: 22.24.0
 
       # Exactly the versions in the committed package-lock.json.
       - name: Install dependencies
