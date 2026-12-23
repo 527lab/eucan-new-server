@@ -19,7 +19,7 @@ npm install
 npm test     # 編譯到 .test-build/ 後跑 node --test
 ```
 
-測試在暫存目錄建立假資料庫與假 SMTP，不會碰到真實資料或 `.env`。CI（`.github/workflows/backend-tests.yml`）在每個 PR 上以 Node 20 執行。
+測試在暫存目錄建立假資料庫與假 SMTP，不會碰到真實資料或 `.env`。CI（`.github/workflows/backend-tests.yml`）在每個 PR 上以 Node 22 執行。
 
 ## 資料庫 migration
 

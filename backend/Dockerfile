@@ -1,5 +1,5 @@
 # Pinned by digest so every build (CI, test site, production) starts from the same image.
-FROM node:20.20.2-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+FROM node:22.24.0-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 
 ENV GECKODRIVER_VERSION=v0.33.0
 
